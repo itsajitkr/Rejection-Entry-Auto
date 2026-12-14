@@ -1,2 +1,328 @@
-<!-- Rejection Entry Auto - web form -->
-<!-- Yahan Apps Script ke Index.html ka poora code paste karo -->
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rejection Entry</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#1a2230;--muted:#5b6676;--line:#d6dbe3;--accent:#8a2b12;--on:#fff;--okb:#e1f2e6;--oki:#14532d;--chkb:#fbe1e1;--chki:#7f1d1d}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212b;--ink:#e8ecf1;--muted:#9aa5b4;--line:#2e3745;--accent:#e08a6a;--on:#1a0d08;--okb:#16352a;--oki:#a7e3bd;--chkb:#3d1c1c;--chki:#f5b5b5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+button,.btn,select,input{font:inherit;color:var(--ink)}
+button,.btn{border:1px solid var(--line);background:var(--card);border-radius:6px;padding:10px 14px;cursor:pointer}
+.primary{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+button:disabled{opacity:.5}
+input,select{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;width:100%}
+.hidden{display:none}
+#msg{margin:10px 0;min-height:24px;color:var(--muted)}
+#msg.err{color:var(--chki);background:var(--chkb);padding:8px 10px;border-radius:6px}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.thumbs img{width:64px;height:64px;object-fit:cover;border-radius:4px;border:1px solid var(--line)}
+.batch{border:2px solid var(--line);border-radius:10px;padding:10px;margin-bottom:18px}
+.bhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.bhead input{width:auto}
+.bbar{display:flex;gap:8px;justify-content:space-between;position:sticky;bottom:0;background:var(--bg);padding:8px 0}
+.bbar .primary{flex:1}
+.row{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+.row.off{opacity:.45}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.badge{font-size:13px;font-weight:600;padding:2px 10px;border-radius:999px}
+.OK{background:var(--okb);color:var(--oki)}.CHECK{background:var(--chkb);color:var(--chki)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.full{grid-column:1/-1}
+label{display:block;font-size:13px;color:var(--muted)}
+.hint{color:var(--muted);font-size:13px}
+.flags{font-size:13px;color:var(--chki);margin-top:8px}
+.inc{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--ink)}
+.inc input{width:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>Rejection entry</h1>
+<p class="hint">Photo phone se bhejo, form computer par bhi dikhega (aur phone par bhi). Jis device se pehle Save karoge, wo batch dusre se hat jayega.</p>
+<div class="bar">
+  <select id="shed" aria-label="Shed" style="width:auto"><option>Shed-A</option><option>Shed-B</option><option>Final</option></select>
+  <input type="date" id="date" aria-label="Date" style="width:auto">
+  <select id="mode" aria-label="Reading mode" style="width:auto"><option value="fast">Fast</option><option value="accurate">More accurate</option></select>
+</div>
+<div class="bar">
+  <label class="btn primary" for="cam">Open camera</label>
+  <label class="btn" for="pick">Choose photos</label>
+  <button id="clear" class="hidden">Remove photos</button>
+  <button id="add">+ Add line</button>
+</div>
+<input id="cam" class="hidden" type="file" accept="image/*" capture="environment">
+<input id="pick" class="hidden" type="file" accept="image/*" multiple>
+<div class="thumbs" id="thumbs"></div>
+<button id="read" class="primary" disabled>Read photo</button>
+<div id="msg" role="status"></div>
+<div id="batches"></div>
+</main>
+<script>
+var MAX = 6, photos = [], batches = [], forms = {}, uidN = 0, polling = false, listsDone = false;
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function say(t, err) { $('msg').textContent = t || ''; $('msg').className = err ? 'err' : ''; }
+window.addEventListener('error', function (e) { say('Page error: ' + e.message, true); });
+
+(function () {
+  var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  $('date').value = d.toISOString().slice(0, 10);
+  try { var s = localStorage.getItem('shed'); if (s) $('shed').value = s; } catch (e) {}
+})();
+$('shed').addEventListener('change', function () { try { localStorage.setItem('shed', $('shed').value); } catch (e) {} });
+
+function mkList(id, list) {
+  var el = $(id);
+  if (!el) { el = document.createElement('datalist'); el.id = id; document.body.appendChild(el); }
+  el.innerHTML = list.map(function (k) { return '<option value="' + esc(k) + '"></option>'; }).join('');
+}
+
+// item / machine / defect lists for one shed, loaded once
+function ensureForm(shed, cb) {
+  if (forms[shed]) { cb(); return; }
+  google.script.run.withSuccessHandler(function (f) {
+    forms[shed] = f;
+    if (!listsDone) { mkList('items', f.items); mkList('defects', f.defects); listsDone = true; }
+    mkList('machines_' + shed, f.machines);
+    cb();
+  }).withFailureHandler(function (e) { say(e.message || String(e), true); drawPhotos(); }).getFormData(shed);
+}
+
+// ---- photos ----
+
+function addPhoto(file) {
+  if (!file) return;
+  if (photos.length >= MAX) { say('Up to ' + MAX + ' photos at a time.', true); return; }
+  var p = { data: '', preview: URL.createObjectURL(file) };
+  photos.push(p); drawPhotos();
+  var img = new Image();
+  img.onload = function () {
+    var sc = Math.min(1, 1800 / Math.max(img.width, img.height));
+    var c = document.createElement('canvas');
+    c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    p.data = c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    drawPhotos();
+  };
+  img.onerror = function () { photos.splice(photos.indexOf(p), 1); drawPhotos(); say('Could not open this photo.', true); };
+  img.src = p.preview;
+}
+function drawPhotos() {
+  $('thumbs').innerHTML = photos.map(function (p) { return '<img src="' + esc(p.preview) + '" alt="">'; }).join('');
+  var ready = photos.filter(function (p) { return p.data; }).length;
+  $('read').disabled = ready === 0;
+  $('read').textContent = ready > 1 ? 'Read ' + ready + ' photos' : 'Read photo';
+  $('clear').className = photos.length ? '' : 'hidden';
+}
+function takeFiles(e) {
+  var l = e.target.files || [];
+  for (var i = 0; i < l.length; i++) addPhoto(l[i]);
+  say('');
+  try { e.target.value = ''; } catch (x) {}
+}
+$('cam').addEventListener('change', takeFiles);
+$('pick').addEventListener('change', takeFiles);
+$('clear').addEventListener('click', function () { photos = []; drawPhotos(); });
+
+// ---- reading: every photo becomes one batch, shown here and sent to the other devices through the Inbox tab ----
+
+function readAll() {
+  var todo = photos.filter(function (p) { return p.data; });
+  if (!todo.length) return;
+  var shed = $('shed').value, date = $('date').value, mode = $('mode').value;
+  $('read').disabled = true;
+  var failed = [], t0 = Date.now(), lines = 0, got = 0;
+  var tick = setInterval(function () {
+    say('Reading ' + todo.length + (todo.length > 1 ? ' photos together' : ' photo') + ', ' + Math.round((Date.now() - t0) / 1000) + ' s...');
+  }, 1000);
+  say('Loading lists...');
+  ensureForm(shed, function () {
+    // all photos go to the server at the same time, so six photos take about as long as one
+    Promise.all(todo.map(function (p, i) {
+      return new Promise(function (ok, fail) {
+        google.script.run.withSuccessHandler(ok).withFailureHandler(fail).readPhoto(p.data, 'image/jpeg', shed, mode, date);
+      }).then(function (r) {
+        p.done = true; got++; lines += r.rows.length;
+        addBatch({ id: r.id, shed: shed, date: date, rows: r.rows, created: Date.now(), label: 'photo ' + (i + 1) }, false);
+      }, function (err) {
+        failed.push('Photo ' + (i + 1) + ': ' + ((err && err.message) || err));
+      });
+    })).then(function () {
+      clearInterval(tick);
+      photos = photos.filter(function (p) { return !p.done; });
+      drawPhotos();
+      say(lines + ' lines read from ' + got + ' photo(s) in ' + Math.round((Date.now() - t0) / 1000) + ' s. The form is on every open device.' +
+        (failed.length ? ' Failed: ' + failed.join(' | ') : ''), failed.length > 0 || !lines);
+    });
+  });
+}
+$('read').addEventListener('click', readAll);
+
+// ---- batches (one per photo) ----
+
+function byUid(uid) {
+  for (var i = 0; i < batches.length; i++) if (String(batches[i].uid) === String(uid)) return batches[i];
+  return null;
+}
+
+function addBatch(b, fromServer) {
+  if (b.id && batches.some(function (x) { return x.id === b.id; })) return;
+  b.uid = ++uidN;
+  b.rows.forEach(function (r) { r.include = true; });
+  ensureForm(b.shed, function () {
+    if (b.id && batches.some(function (x) { return x.id === b.id; })) return;   // it arrived twice in the meantime
+    batches.push(b);
+    var el = document.createElement('div');
+    el.className = 'batch'; el.id = 'batch' + b.uid;
+    $('batches').appendChild(el);
+    renderBatch(b);
+    if (fromServer) {
+      say('New photo from another device: ' + b.rows.length + ' lines (' + b.shed + ').');
+      try { el.scrollIntoView({ block: 'start' }); } catch (e) {}
+    }
+  });
+}
+
+function removeBatch(uid) {
+  batches = batches.filter(function (b) { return String(b.uid) !== String(uid); });
+  var el = $('batch' + uid);
+  if (el && el.parentNode) el.parentNode.removeChild(el);
+}
+
+function rowHtml(b, f, r, i) {
+  var many = r.cands && r.cands.length > 1;
+  var listId = 'c' + b.uid + '_' + i;
+  var cl = many ? '<datalist id="' + listId + '">' + r.cands.map(function (k) { return '<option value="' + esc(k) + '"></option>'; }).join('') + '</datalist>' : '';
+  var d = r.defect || { name: '', qty: '' };
+  var at = 'data-b="' + b.uid + '" data-i="' + i + '"';
+  var mach = f.needMachine
+    ? '<div><label>Machine<input list="machines_' + esc(b.shed) + '" ' + at + ' data-k="machine" value="' + esc(r.machine) + '"></label></div>'
+    : '';
+  var flags = r.flags || [];
+  return '<div class="row" id="row' + b.uid + '_' + i + '">' + cl +
+    '<div class="head"><span class="badge ' + (flags.length ? 'CHECK' : 'OK') + '">' + (flags.length ? 'CHECK' : 'OK') + '</span>' +
+    '<label class="inc"><input type="checkbox" ' + at + ' data-k="include" ' + (r.include ? 'checked' : '') + '> Save this line</label></div>' +
+    '<div class="grid"><div class="full"><label>Item (pick, or type a code / number)<input list="' + (many ? listId : 'items') + '" ' + at + ' data-k="key" value="' + esc(r.key) + '"></label></div>' + mach +
+    '<div><label>Produced<input type="number" inputmode="numeric" ' + at + ' data-k="produced" value="' + esc(r.produced) + '"></label></div>' +
+    '<div><label>Defect<input list="defects" ' + at + ' data-f="name" value="' + esc(d.name) + '"></label></div>' +
+    '<div><label>Qty<input type="number" inputmode="numeric" ' + at + ' data-f="qty" value="' + esc(d.qty == null ? '' : d.qty) + '"></label></div></div>' +
+    (flags.length ? '<div class="flags">' + flags.map(esc).join('<br>') + '</div>' : '') + '</div>';
+}
+
+function renderBatch(b) {
+  var el = $('batch' + b.uid);
+  if (!el) return;
+  var f = forms[b.shed] || { needMachine: false };
+  var when = new Date(b.created || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  el.innerHTML =
+    '<div class="bhead"><div><strong>' + esc(b.shed) + '</strong> <span class="hint">' + esc(b.label || '') + ' at ' + esc(when) + ', ' + b.rows.length + ' lines</span></div>' +
+    '<div class="bar" style="margin:0"><input type="date" data-b="' + b.uid + '" data-bk="date" value="' + esc(b.date) + '">' +
+    '<button data-act="drop" data-b="' + b.uid + '">Remove</button></div></div>' +
+    b.rows.map(function (r, i) { return rowHtml(b, f, r, i); }).join('') +
+    '<div class="bbar"><button data-act="add" data-b="' + b.uid + '">+ Add line</button>' +
+    '<button class="primary" data-act="save" data-b="' + b.uid + '">Save this batch</button></div>';
+}
+
+function blankRow() {
+  return { key: '', cands: [], machine: '', produced: '', defect: { name: '', qty: '' }, flags: [], include: true };
+}
+
+$('batches').addEventListener('input', function (e) {
+  var t = e.target, b = byUid(t.dataset.b);
+  if (!b) return;
+  if (t.dataset.bk) { b[t.dataset.bk] = t.value; return; }
+  var i = t.dataset.i;
+  if (i === undefined) return;
+  var r = b.rows[i];
+  if (t.dataset.f) {
+    if (!r.defect) r.defect = { name: '', qty: '' };
+    r.defect[t.dataset.f] = t.value;
+  } else {
+    r[t.dataset.k] = t.type === 'checkbox' ? t.checked : t.value;
+    if (t.dataset.k === 'include') { var el = $('row' + b.uid + '_' + i); if (el) el.classList.toggle('off', !t.checked); }
+  }
+});
+
+$('batches').addEventListener('click', function (e) {
+  var t = e.target, act = t.dataset ? t.dataset.act : '';
+  if (!act) return;
+  var b = byUid(t.dataset.b);
+  if (!b) return;
+
+  if (act === 'add') {
+    b.rows.push(blankRow());
+    renderBatch(b);
+    var el = $('row' + b.uid + '_' + (b.rows.length - 1));
+    if (el) el.scrollIntoView({ block: 'center' });
+  }
+
+  if (act === 'drop') {
+    // two taps, because a confirm box is not allowed inside this page
+    if (!t.dataset.armed) {
+      t.dataset.armed = '1'; t.textContent = 'Tap again to remove';
+      setTimeout(function () { t.dataset.armed = ''; t.textContent = 'Remove'; }, 4000);
+      return;
+    }
+    if (b.id) google.script.run.discardBatch(b.id);
+    removeBatch(b.uid);
+  }
+
+  if (act === 'save') {
+    var chosen = b.rows.filter(function (r) { return r.include; }).map(function (r) {
+      return { key: r.key, machine: r.machine, produced: r.produced, defect: r.defect };
+    });
+    if (!chosen.length) { say('No lines selected.', true); return; }
+    b.busy = true; t.disabled = true; say('Saving...');
+    google.script.run.withSuccessHandler(function (res) {
+      b.busy = false; t.disabled = false;
+      if (res.done) removeBatch(b.uid);
+      say(res.saved + ' lines saved.' + (res.notes.length ? ' Notes: ' + res.notes.join(' | ') : ''), !res.done);
+    }).withFailureHandler(function (err) {
+      b.busy = false; t.disabled = false; say(err.message || String(err), true);
+    }).saveRows(chosen, b.shed, b.date, b.id || '');
+  }
+});
+
+// a blank line, for an item that is not on the photo
+$('add').addEventListener('click', function () {
+  if (batches.length) {
+    var b = batches[batches.length - 1];
+    b.rows.push(blankRow()); renderBatch(b);
+    var el = $('row' + b.uid + '_' + (b.rows.length - 1));
+    if (el) el.scrollIntoView({ block: 'center' });
+  } else {
+    addBatch({ id: '', shed: $('shed').value, date: $('date').value, rows: [blankRow()], created: Date.now(), label: 'manual' }, false);
+  }
+});
+
+// ---- sync: look for photos read on another device ----
+
+function poll() {
+  if (polling || document.visibilityState === 'hidden') return;
+  polling = true;
+  var known = batches.filter(function (b) { return b.id; }).map(function (b) { return b.id; });
+  google.script.run.withSuccessHandler(function (res) {
+    polling = false;
+    var pending = {};
+    res.pending.forEach(function (id) { pending[id] = true; });
+    // saved or removed on another device
+    batches.filter(function (b) { return b.id && !pending[b.id] && !b.busy; }).forEach(function (b) {
+      removeBatch(b.uid);
+      say('A batch was saved or removed on another device.');
+    });
+    res.batches.forEach(function (nb) { addBatch(nb, true); });
+  }).withFailureHandler(function () { polling = false; }).getInbox(known);
+}
+setInterval(poll, 5000);
+document.addEventListener('visibilitychange', poll);
+poll();
+</script>
+</body>
+</html>
